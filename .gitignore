@@ -6,3 +6,4 @@ go2rtc/*.bak
 node_modules/
 recordings/
 .DS_Store
+__pycache__/

@@ -1,11 +1,12 @@
 # syntax=docker/dockerfile:1
 # Dashboard image: static files + nginx proxy to go2rtc. Non-root nginx on port 8080.
 # The nginx config is rendered at start-up from nginx/default.conf.template (envsubst),
-# so GO2RTC_UPSTREAM can differ per environment.
+# so GO2RTC_UPSTREAM and PTZ_UPSTREAM can differ per environment.
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 
 ENV NGINX_PORT=8080 \
-    GO2RTC_UPSTREAM=go2rtc:1984
+    GO2RTC_UPSTREAM=go2rtc:1984 \
+    PTZ_UPSTREAM=127.0.0.1:8081
 
 # Drop the image's default server so only ours is rendered
 USER root

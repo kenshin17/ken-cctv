@@ -23,6 +23,7 @@
     <div class="viewer-bar">
       <div class="viewer-title" id="viewer-title"></div>
       <div class="viewer-actions">
+        <select class="btn" id="ptz-preset" aria-label="Vị trí lưu sẵn" hidden></select>
         <button type="button" class="btn" id="viewer-playback" title="Xem lại camera này">Xem lại</button>
         <button type="button" class="btn" id="viewer-snap" title="Chụp ảnh">Chụp ảnh</button>
         <button type="button" class="btn" id="viewer-audio" title="Bật/tắt tiếng">Bật tiếng</button>
@@ -30,6 +31,12 @@
       </div>
     </div>
     <div class="viewer-body" id="viewer-body"></div>
+    <div class="ptz" id="ptz" role="group" aria-label="Quay camera (giữ nút hoặc phím mũi tên)" hidden>
+      <button type="button" class="ptz-btn ptz-up" data-dir="up" aria-label="Quay lên" title="Giữ để quay">▲</button>
+      <button type="button" class="ptz-btn ptz-left" data-dir="left" aria-label="Quay trái" title="Giữ để quay">◀</button>
+      <button type="button" class="ptz-btn ptz-right" data-dir="right" aria-label="Quay phải" title="Giữ để quay">▶</button>
+      <button type="button" class="ptz-btn ptz-down" data-dir="down" aria-label="Quay xuống" title="Giữ để quay">▼</button>
+    </div>
   </dialog>
 
   <dialog class="viewer playback" id="playback">

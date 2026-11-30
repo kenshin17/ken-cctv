@@ -183,6 +183,36 @@ body {
 }
 .viewer-body video { object-fit: contain; }
 
+/* Pan/tilt pad over the video, bottom right: hold a button (or an arrow key) to turn */
+.ptz {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: grid;
+  grid-template: repeat(3, 48px) / repeat(3, 48px);
+  gap: 4px;
+  padding: 6px;
+  border-radius: 50%;
+  background: rgba(0,0,0,.35);
+  backdrop-filter: blur(4px);
+}
+.ptz[hidden] { display: none; }
+.ptz-btn {
+  font: 16px/1 inherit; color: var(--text);
+  border: 1px solid rgba(255,255,255,.18);
+  border-radius: 10px;
+  background: rgba(20, 23, 28, .7);
+  cursor: pointer;
+  touch-action: none; /* a held finger must not scroll or open the long-press menu */
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.ptz-btn:hover { background: rgba(35, 40, 50, .85); }
+.ptz-btn.is-active { background: var(--accent); border-color: var(--accent); }
+.ptz-up { grid-area: 1 / 2; }
+.ptz-left { grid-area: 2 / 1; }
+.ptz-right { grid-area: 2 / 3; }
+.ptz-down { grid-area: 3 / 2; }
+
 .btn {
   font: inherit; color: var(--text);
   background: var(--panel-2);

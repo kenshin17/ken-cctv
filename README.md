@@ -75,6 +75,17 @@ Muốn thử dashboard khi chưa có camera, thêm stream test này vào `go2rtc
     - exec:ffmpeg -hide_banner -re -f lavfi -i testsrc2=size=1280x720:rate=15 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -pix_fmt yuv420p -f rtsp {output}
 ```
 
+### Quay camera (PTZ)
+Tapo C200 và EZVIZ (`eztv`) quay được ngay trên dashboard. Mở camera toàn màn hình rồi giữ nút mũi tên ở góc dưới bên phải, hoặc giữ phím mũi tên. Thả ra thì camera dừng.
+- Service `ptz` ([ptz/ptz.py](ptz/ptz.py)) gửi lệnh ONVIF tới camera. go2rtc chỉ chuyển tiếp video, không điều khiển được camera.
+  - Tapo dùng cổng 2020 với tài khoản camera.
+  - EZVIZ dùng cổng 80 với user/pass trong `EZTV_RTSP_URL`.
+- Danh sách camera quay được nằm trong [ptz/cameras.json](ptz/cameras.json). Key trong file đó là `id` của camera trong `dashboard/cameras.json`. Camera không có trong file thì không hiện nút quay.
+- Mỗi lệnh quay chỉ có hiệu lực khoảng 1 giây, và dashboard gửi lại liên tục khi còn giữ nút. Vì vậy nếu đóng tab hoặc mất mạng giữa chừng, camera vẫn tự dừng.
+- Nếu camera có vị trí lưu sẵn (preset, tạo trong app Tapo/EZVIZ), danh sách preset hiện trên thanh công cụ của màn hình xem.
+- `ptz` chỉ nghe `127.0.0.1:8081` và không có đăng nhập riêng. Đừng mở cổng này ra LAN.
+- Xiaomi chưa hỗ trợ (cần device token, làm sau).
+
 ### Tapo C200
 1. Trong app Tapo: Camera > Cài đặt > Nâng cao > **Tài khoản camera**. Tạo user/pass (đây là tài khoản riêng của camera, không phải tài khoản TP-Link).
 2. Điền `TAPO_IP`, `TAPO_USER`, `TAPO_PASS` vào `.env`, rồi chạy `docker compose restart`.

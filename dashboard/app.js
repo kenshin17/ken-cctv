@@ -194,9 +194,11 @@ function openViewer(cam) {
   viewerBody.replaceChildren(viewerPlayer);
   audioBtn.textContent = 'Bật tiếng';
   viewer.showModal();
+  setupPtz(cam);
 }
 
 function closeViewer() {
+  resetPtz();
   if (viewerPlayer) {
     viewerPlayer.ondisconnect();
     viewerPlayer = null;
@@ -223,6 +225,102 @@ document.getElementById('viewer-snap').addEventListener('click', () => {
   a.href = `/api/frame.jpeg?src=${encodeURIComponent(viewerCam.stream)}`;
   a.download = `${viewerCam.id}_${stamp}.jpg`;
   a.click();
+});
+
+// ---------- pan/tilt (ptz service behind /api/ptz/) ----------
+// Hold a pad button or an arrow key to turn. Each move lasts about a second on the server, so
+// it is resent while held: a lost "stop" (closed tab, dropped Wi-Fi) never leaves it turning.
+const PTZ_SPEED = 0.5;
+const PTZ_REPEAT_MS = 400;
+const PTZ_DIRS = { up: [0, 1], down: [0, -1], left: [-1, 0], right: [1, 0] };
+const PTZ_KEYS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+const ptzPad = document.getElementById('ptz');
+const ptzPreset = document.getElementById('ptz-preset');
+let ptzCam = null; // camera id while the open viewer's camera has PTZ
+let ptzDir = null;
+let ptzTimer = null;
+
+function ptzPost(action, body = {}) {
+  if (!ptzCam) return;
+  fetch(`/api/ptz/${encodeURIComponent(ptzCam)}/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => {});
+}
+
+function ptzStart(dir) {
+  if (!ptzCam || ptzDir === dir) return;
+  clearInterval(ptzTimer);
+  ptzDir = dir;
+  const [x, y] = PTZ_DIRS[dir];
+  const send = () => ptzPost('move', { x: x * PTZ_SPEED, y: y * PTZ_SPEED });
+  send();
+  ptzTimer = setInterval(send, PTZ_REPEAT_MS);
+  for (const b of ptzPad.querySelectorAll('[data-dir]')) b.classList.toggle('is-active', b.dataset.dir === dir);
+}
+
+function ptzStop() {
+  if (!ptzDir) return;
+  clearInterval(ptzTimer);
+  ptzTimer = null;
+  ptzDir = null;
+  ptzPost('stop');
+  for (const b of ptzPad.querySelectorAll('.is-active')) b.classList.remove('is-active');
+}
+
+function resetPtz() {
+  ptzStop();
+  ptzCam = null;
+  ptzPad.hidden = true;
+  ptzPreset.hidden = true;
+}
+
+async function setupPtz(cam) {
+  resetPtz();
+  let info;
+  try {
+    const res = await fetch(`/api/ptz/${encodeURIComponent(cam.id)}`, { cache: 'no-store' });
+    if (!res.ok) return; // 404: no PTZ for this camera; 502: camera unreachable
+    info = await res.json();
+  } catch {
+    return;
+  }
+  if (viewerCam !== cam) return; // viewer closed or switched while loading
+  ptzCam = cam.id;
+  ptzPad.hidden = false;
+  if (info.presets?.length) {
+    ptzPreset.replaceChildren(new Option('Vị trí lưu sẵn', ''),
+      ...info.presets.map((p) => new Option(p.name, p.token)));
+    ptzPreset.hidden = false;
+  }
+}
+
+for (const btn of ptzPad.querySelectorAll('[data-dir]')) {
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    btn.setPointerCapture(e.pointerId); // keep getting pointerup even if the finger slides off
+    ptzStart(btn.dataset.dir);
+  });
+  btn.addEventListener('pointerup', ptzStop);
+  btn.addEventListener('pointercancel', ptzStop);
+  btn.addEventListener('lostpointercapture', ptzStop);
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+viewer.addEventListener('keydown', (e) => {
+  const dir = PTZ_KEYS[e.key];
+  if (!dir || !ptzCam || e.target.tagName === 'SELECT') return;
+  e.preventDefault();
+  ptzStart(dir);
+});
+viewer.addEventListener('keyup', (e) => {
+  if (PTZ_KEYS[e.key] === ptzDir) ptzStop();
+});
+window.addEventListener('blur', ptzStop);
+document.addEventListener('visibilitychange', () => { if (document.hidden) ptzStop(); });
+ptzPreset.addEventListener('change', () => {
+  if (ptzPreset.value) ptzPost('preset', { token: ptzPreset.value });
+  ptzPreset.value = '';
 });
 
 // ---------- playback (recordings on the NAS) ----------

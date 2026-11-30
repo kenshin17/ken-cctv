@@ -34,3 +34,18 @@ services:
       - ./dashboard:/usr/share/nginx/html:ro
       - ./nginx:/etc/nginx/templates:ro
       - ./nginx/go2rtc-auth.envsh:/docker-entrypoint.d/16-go2rtc-auth.envsh:ro
+
+  # Pan/tilt (ONVIF), sharing the dashboard's network so nginx reaches it at 127.0.0.1:8081
+  ptz:
+    image: python:3.13-alpine
+    container_name: ken-ptz
+    restart: unless-stopped
+    network_mode: "service:dashboard"
+    depends_on:
+      - dashboard
+    env_file: .env
+    environment:
+      PTZ_LISTEN: "127.0.0.1:8081"
+    volumes:
+      - ./ptz:/app:ro
+    command: ["python3", "-I", "/app/ptz.py"]

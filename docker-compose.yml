@@ -30,3 +30,17 @@ services:
       - ./dashboard:/usr/share/nginx/html:ro
       - ./nginx:/etc/nginx/templates:ro
       - ./nginx/go2rtc-auth.envsh:/docker-entrypoint.d/16-go2rtc-auth.envsh:ro
+
+  # Pan/tilt (ONVIF) for the dashboard viewer. Listens on localhost only (no login of its own);
+  # nginx proxies /api/ptz/ to it. Cameras are listed in ptz/cameras.json.
+  ptz:
+    image: python:3.13-alpine
+    container_name: ken-ptz
+    restart: unless-stopped
+    network_mode: host
+    env_file: .env
+    environment:
+      PTZ_LISTEN: "127.0.0.1:8081"
+    volumes:
+      - ./ptz:/app:ro
+    command: ["python3", "-I", "/app/ptz.py"]

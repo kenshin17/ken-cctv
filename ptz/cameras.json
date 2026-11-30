@@ -1,0 +1,4 @@
+{
+  "tapo_c200": { "onvif": "http://${TAPO_USER}:${TAPO_PASS}@${TAPO_IP}:2020" },
+  "eztv": { "onvif": "${EZTV_RTSP_URL}", "port": 80 }
+}
