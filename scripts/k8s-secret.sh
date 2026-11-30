@@ -86,7 +86,7 @@ secret_yaml() {
 }
 
 if $DRY_RUN; then
-  secret_yaml | sed -E 's/^(  [A-Z_]+: ).*/\1<set>/'
+  secret_yaml | sed -E 's/^(  [A-Z0-9_]+: ).*/\1<set>/'
   exit 0
 fi
 
