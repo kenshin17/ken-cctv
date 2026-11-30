@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Create or update Secret ken-cctv-secret (namespace production) on k3s from local files:
-#   .env                -> TAPO_IP, TAPO_USER, TAPO_PASS, EZTV_RTSP_URL, EZTV_RTSP_SUB_URL
+#   .env                -> GO2RTC_USER, GO2RTC_PASS, TAPO_IP, TAPO_USER, TAPO_PASS,
+#                          EZTV_RTSP_URL, EZTV_RTSP_SUB_URL
 #   go2rtc/go2rtc.yaml  -> XIAOMI_USER_ID, XIAOMI_TOKEN (the `xiaomi:` block written after
 #                          logging in via go2rtc Web UI > Add > Xiaomi)
 #
@@ -12,7 +13,8 @@
 #
 # Write TAPO_USER/TAPO_PASS in .env as plain text: they are percent-encoded here.
 # Tapo/EZTV values may be left empty in .env: those streams just stay offline.
-# Re-run any time a password or the Xiaomi token changes; go2rtc is restarted to pick it up.
+# Re-run any time a password or the Xiaomi token changes; go2rtc, the dashboard and the
+# recorder are restarted to pick it up.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -39,6 +41,17 @@ get_env() { grep -E "^$1=" .env | head -1 | cut -d= -f2-; }
 # (a raw @ : / # ? % in the password breaks the URL). EZTV_RTSP_URL is used as-is.
 urlencode() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
 
+# go2rtc API/RTSP login, used by go2rtc, the dashboard's nginx and cctv-recorder (in rtsp://
+# URLs as-is, so restricted to URL-safe characters instead of being encoded)
+GO2RTC_USER=$(get_env GO2RTC_USER)
+GO2RTC_PASS=$(get_env GO2RTC_PASS)
+for v in GO2RTC_USER GO2RTC_PASS; do
+  [[ "${!v}" =~ ^[A-Za-z0-9._~-]+$ ]] || {
+    echo "$v in .env must be set and use only letters, digits and . _ ~ - (e.g. openssl rand -hex 16)" >&2
+    exit 1
+  }
+done
+
 TAPO_IP=$(get_env TAPO_IP)
 TAPO_USER=$(urlencode "$(get_env TAPO_USER)")
 TAPO_PASS=$(urlencode "$(get_env TAPO_PASS)")
@@ -60,6 +73,8 @@ done
 
 secret_yaml() {
   kubectl create secret generic "$NAME" -n "$NS" \
+    --from-literal=GO2RTC_USER="$GO2RTC_USER" \
+    --from-literal=GO2RTC_PASS="$GO2RTC_PASS" \
     --from-literal=TAPO_IP="$TAPO_IP" \
     --from-literal=TAPO_USER="$TAPO_USER" \
     --from-literal=TAPO_PASS="$TAPO_PASS" \
@@ -82,6 +97,8 @@ if ! $YES; then
 fi
 
 secret_yaml | "${KUBECTL[@]}" apply -f -
-if "${KUBECTL[@]}" -n "$NS" get deploy go2rtc >/dev/null 2>&1; then
-  "${KUBECTL[@]}" -n "$NS" rollout restart deploy/go2rtc
-fi
+for d in go2rtc ken-cctv-dashboard cctv-recorder; do
+  if "${KUBECTL[@]}" -n "$NS" get deploy "$d" >/dev/null 2>&1; then
+    "${KUBECTL[@]}" -n "$NS" rollout restart "deploy/$d"
+  fi
+done

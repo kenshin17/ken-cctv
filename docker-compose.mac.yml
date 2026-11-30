@@ -25,8 +25,12 @@ services:
     environment:
       NGINX_PORT: "80"
       GO2RTC_UPSTREAM: "go2rtc:1984"
+      # go2rtc API login (from .env), sent by nginx on every proxied request
+      GO2RTC_USER: ${GO2RTC_USER}
+      GO2RTC_PASS: ${GO2RTC_PASS}
     ports:
       - "8080:80"
     volumes:
       - ./dashboard:/usr/share/nginx/html:ro
       - ./nginx:/etc/nginx/templates:ro
+      - ./nginx/go2rtc-auth.envsh:/docker-entrypoint.d/16-go2rtc-auth.envsh:ro

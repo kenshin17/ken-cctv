@@ -1,11 +1,18 @@
 # go2rtc config. ${VAR} values come from ../.env (loaded by docker compose).
 # Web UI: http://<server-ip>:1984
 
+# API/Web UI and RTSP need a login (GO2RTC_USER/GO2RTC_PASS in .env): with host networking
+# they are open to the whole LAN. Requests from localhost are not checked.
+# If the variables are missing, go2rtc takes the literal "${...}" text and locks everyone out.
 api:
   listen: ":1984"
+  username: ${GO2RTC_USER}
+  password: ${GO2RTC_PASS}
 
 rtsp:
   listen: ":8554"
+  username: ${GO2RTC_USER}
+  password: ${GO2RTC_PASS}
 
 webrtc:
   listen: ":8555"

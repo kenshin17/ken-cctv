@@ -51,7 +51,14 @@ sudo ufw allow from 192.168.173.0/24 to any port 8080,1984 proto tcp && sudo ufw
 **Cập nhật** sau khi sửa code trên Mac: chạy lại `rsync`, rồi trên Linux chạy `docker compose up -d`. Nếu chỉ sửa `dashboard/` thì tải lại trang là đủ.
 
 - **Dashboard**: `http://<IP máy chạy Docker>:8080`. Lưới camera, bấm vào một ô để xem HD toàn màn hình (có chụp ảnh và bật tiếng).
-- **go2rtc Web UI** (cấu hình, thêm Xiaomi, debug): `http://<IP máy chạy Docker>:1984`.
+- **go2rtc Web UI** (cấu hình, thêm Xiaomi, debug): `http://<IP máy chạy Docker>:1984`. Đăng nhập bằng `GO2RTC_USER`/`GO2RTC_PASS` trong `.env`.
+
+### Đăng nhập go2rtc
+go2rtc chạy host network nên cổng 1984 (API, Web UI) và 8554 (RTSP) mở cho cả LAN. Vì vậy cả hai đều bắt đăng nhập bằng `GO2RTC_USER`/`GO2RTC_PASS` trong `.env`. Chỉ dùng chữ, số và `. _ ~ -`, ví dụ `openssl rand -hex 16`.
+- Request từ chính máy đó (localhost) không bị hỏi mật khẩu.
+- nginx của dashboard tự gửi thông tin đăng nhập khi gọi go2rtc, nên người xem dashboard không cần biết mật khẩu.
+- nginx chỉ chuyển tiếp `src` là tên stream (chữ, số, `_`, `-`). Nếu không chặn, go2rtc sẽ mở bất kỳ URL nào được truyền vào `src` (`rtsp://…`, `ffmpeg:…`).
+- Nếu `.env` thiếu hai biến này, go2rtc lấy nguyên chuỗi `${GO2RTC_USER}` làm username và không ai đăng nhập được.
 
 ### Dashboard
 - Danh sách camera nằm trong [dashboard/cameras.json](dashboard/cameras.json). Mỗi camera có:
@@ -90,6 +97,7 @@ go2rtc chỉ stream Xiaomi qua LAN nên không kéo trực tiếp được từ 
 ## Kiểm tra nhanh
 
 ```bash
+# Trên Linux (host network) localhost không cần mật khẩu. Trên Mac thì thêm -u "$GO2RTC_USER:$GO2RTC_PASS"
 curl -s localhost:1984/api/streams                         # danh sách stream
 curl -s -o snap.jpg "localhost:1984/api/frame.jpeg?src=tapo_c200"   # chụp snapshot
 docker compose logs -f go2rtc

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Sourced by the nginx image's entrypoint before the template is rendered: builds the Basic
+# auth header nginx sends to go2rtc (api username/password in go2rtc.yaml). Left empty when
+# GO2RTC_USER is unset, so nginx sends none (fine when go2rtc is reached over localhost).
+if [ -n "${GO2RTC_USER:-}" ]; then
+  GO2RTC_AUTH_HEADER="Basic $(printf '%s:%s' "$GO2RTC_USER" "${GO2RTC_PASS:-}" | base64 | tr -d '\n')"
+else
+  GO2RTC_AUTH_HEADER=""
+fi
+export GO2RTC_AUTH_HEADER

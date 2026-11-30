@@ -13,6 +13,8 @@ RUN rm -f /etc/nginx/conf.d/default.conf
 USER 101
 
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+# Runs before 20-envsubst-on-templates: turns GO2RTC_USER/GO2RTC_PASS into the auth header
+COPY --chmod=755 nginx/go2rtc-auth.envsh /docker-entrypoint.d/16-go2rtc-auth.envsh
 COPY dashboard/ /usr/share/nginx/html/
 
 EXPOSE 8080
