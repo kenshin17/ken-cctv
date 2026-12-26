@@ -18,5 +18,17 @@
     "name": "Phòng khách",
     "location": "Hà Nội",
     "stream": "xiaomi_hn"
+  },
+  {
+    "id": "xiaomi_tb_phong_khach",
+    "name": "Phòng khách",
+    "location": "Thái Bình",
+    "stream": "xiaomi_tb_phong_khach"
+  },
+  {
+    "id": "xiaomi_tb_san_nha",
+    "name": "Sân nhà",
+    "location": "Thái Bình",
+    "stream": "xiaomi_tb_san_nha"
   }
 ]
