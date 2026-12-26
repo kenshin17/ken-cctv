@@ -284,3 +284,16 @@ select.btn { padding-right: 8px; max-width: 46vw; }
   .summary { display: none; }
   .topbar { justify-content: space-between; }
 }
+
+.recording {
+  position: absolute;
+  right: 10px;
+  bottom: 34px;
+  z-index: 1;
+  color: var(--warn);
+  pointer-events: none;
+}
+.recording:empty { display: none; }
+.recording[data-state="ok"] { color: var(--ok); }
+.recording[data-state="stale"] { background: #9d2020; color: white; }
+#pb-download:not([href]) { opacity: .45; pointer-events: none; }

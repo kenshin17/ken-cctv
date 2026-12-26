@@ -14,6 +14,7 @@ Cameras come from cameras.json (PTZ_CONFIG): {"<dashboard camera id>": {"onvif":
 ${VAR} in a URL is taken from the environment, and the URL's user/password are percent-decoded,
 the same way go2rtc reads rtsp://${TAPO_USER}:${TAPO_PASS}@... Standard library only.
 """
+from collections import OrderedDict
 import datetime
 import json
 import os
@@ -75,10 +76,13 @@ class Camera:
         self.base = f'http://{u.hostname}:{port or u.port or 80}'
         self.ptz_url = self.media_url = self.profile = None
         self.offset = 0.0  # camera clock minus ours: WS-Security timestamps must match the camera
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.command_lock = threading.Lock()
+        self.sequences = OrderedDict()
+        self.generation = 0
         self.stop_timer = None
 
-    def call(self, url, body, auth=True):
+    def call(self, url, body, auth=True, timeout=5):
         header = ''
         if auth:
             nonce = os.urandom(16)
@@ -96,7 +100,7 @@ class Camera:
         envelope = f'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">{header}<s:Body>{body}</s:Body></s:Envelope>'
         req = urllib.request.Request(url, envelope.encode(), {'Content-Type': 'application/soap+xml; charset=utf-8'})
         try:
-            with urllib.request.urlopen(req, timeout=5) as res:
+            with urllib.request.urlopen(req, timeout=timeout) as res:
                 data = res.read()
         except urllib.error.HTTPError as e:
             data = e.read()  # SOAP faults come back as HTTP 400/500 with the reason in the body
@@ -153,32 +157,69 @@ class Camera:
                     if attempt == 2:
                         raise
 
-    def ptz(self, body):
-        return self.call(self.ptz_url, body.replace('{profile}', f'<ProfileToken>{escape(self.profile)}</ProfileToken>'))
+    def ptz(self, body, timeout=5):
+        return self.call(self.ptz_url, body.replace('{profile}', f'<ProfileToken>{escape(self.profile)}</ProfileToken>'), timeout=timeout)
 
-    def move(self, x, y):
-        self.run(lambda: self.ptz(
-            f'<ContinuousMove xmlns="{PTZ}">{{profile}}<Velocity>'
-            f'<PanTilt xmlns="{SCHEMA}" x="{x:.2f}" y="{y:.2f}"/></Velocity>'
-            f'<Timeout>PT{MOVE_SECONDS:g}S</Timeout></ContinuousMove>'))
-        # Not every camera honours <Timeout>: stop it ourselves unless another move comes first
-        if self.stop_timer:
-            self.stop_timer.cancel()
-        self.stop_timer = threading.Timer(MOVE_SECONDS, self.stop_quietly)
-        self.stop_timer.daemon = True
-        self.stop_timer.start()
+    def command(self, session, seq):
+        # HTTP requests can arrive out of order after the user releases a button.
+        with self.command_lock:
+            if session:
+                if seq <= self.sequences.get(session, -1):
+                    return None
+                self.sequences[session] = seq
+                self.sequences.move_to_end(session)
+                if len(self.sequences) > 128:
+                    self.sequences.popitem(last=False)
+            self.generation += 1
+            return self.generation
 
-    def stop(self):
+    def move(self, x, y, session='', seq=0):
+        deadline = time.monotonic() + MOVE_SECONDS
+        generation = self.command(session, seq)
+        if generation is None:
+            return
+        with self.lock:
+            if generation != self.generation or time.monotonic() >= deadline:
+                return
+            if not self.profile:
+                self.connect()
+            if generation != self.generation or time.monotonic() >= deadline:
+                return
+            if self.stop_timer:
+                self.stop_timer.cancel()
+            # Arm before sending: the camera may move even if its reply is lost.
+            timer = threading.Timer(MOVE_SECONDS, self.stop_quietly)
+            self.stop_timer = timer
+            timer.daemon = True
+            timer.start()
+            self.ptz(
+                f'<ContinuousMove xmlns="{PTZ}">{{profile}}<Velocity>'
+                f'<PanTilt xmlns="{SCHEMA}" x="{x:.2f}" y="{y:.2f}"/></Velocity>'
+                f'<Timeout>PT{MOVE_SECONDS:g}S</Timeout></ContinuousMove>', timeout=MOVE_SECONDS)
+
+    def stop(self, session='', seq=0):
+        generation = self.command(session, seq)
+        if generation is None:
+            return
+        with self.lock:
+            if generation == self.generation:
+                self.stop_locked()
+
+    def stop_locked(self):
         if self.stop_timer:
             self.stop_timer.cancel()
             self.stop_timer = None
-        self.run(lambda: self.ptz(f'<Stop xmlns="{PTZ}">{{profile}}<PanTilt>true</PanTilt><Zoom>false</Zoom></Stop>'))
+        self.run(lambda: self.ptz(
+            f'<Stop xmlns="{PTZ}">{{profile}}<PanTilt>true</PanTilt><Zoom>false</Zoom></Stop>', timeout=1))
 
     def stop_quietly(self):
-        try:
-            self.stop()
-        except OnvifError as e:
-            log(f'auto-stop failed: {e}')
+        with self.lock:
+            if self.stop_timer is not threading.current_thread():
+                return
+            try:
+                self.stop_locked()
+            except OnvifError as e:
+                log(f'auto-stop failed: {e}')
 
     def presets(self):
         root = self.run(lambda: self.ptz(f'<GetPresets xmlns="{PTZ}">{{profile}}</GetPresets>'))
@@ -264,10 +305,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get('Content-Length') or 0)
             data = json.loads(self.rfile.read(length) or b'{}') if 0 < length <= 1024 else {}
+            if not isinstance(data, dict):
+                raise ValueError('bad body')
+            session = data.get('session', '')
+            seq = data.get('seq', 0)
+            if not isinstance(session, str) or len(session) > 64 or not isinstance(seq, int):
+                raise ValueError('bad command')
             if action == 'move':
-                cam.move(speed(data.get('x', 0)), speed(data.get('y', 0)))
+                cam.move(speed(data.get('x', 0)), speed(data.get('y', 0)), session, seq)
             elif action == 'stop':
-                cam.stop()
+                cam.stop(session, seq)
             else:
                 cam.goto(str(data['token']))
             self.reply(200, {'ok': True})

@@ -104,6 +104,7 @@ function updateSummary() {
 function renderTile(cam, configured) {
   const tile = tpl.content.firstElementChild.cloneNode(true);
   tile.dataset.id = cam.id;
+  tile.dataset.stream = cam.stream;
   tile.querySelector('.tile-name').textContent = cam.name;
   tile.querySelector('.tile-loc').textContent = cam.location || '';
   tile.setAttribute('aria-label', `${cam.name}${cam.location ? ', ' + cam.location : ''}`);
@@ -240,13 +241,30 @@ let ptzCam = null; // camera id while the open viewer's camera has PTZ
 let ptzDir = null;
 let ptzTimer = null;
 
-function ptzPost(action, body = {}) {
+const ptzSession = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+let ptzSeq = 0;
+const moving = new Set();
+
+async function ptzPost(action, body = {}) {
   if (!ptzCam) return;
-  fetch(`/api/ptz/${encodeURIComponent(ptzCam)}/${action}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  }).catch(() => {});
+  const cam = ptzCam;
+  const move = action === 'move';
+  if (move && moving.has(cam)) return;
+  if (move) moving.add(cam);
+  try {
+    const res = await fetch(`/api/ptz/${encodeURIComponent(cam)}/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, session: ptzSession, seq: ++ptzSeq }),
+      keepalive: action === 'stop',
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch (err) {
+    console.warn('PTZ', cam, action, err);
+  } finally {
+    if (move) moving.delete(cam);
+  }
 }
 
 function ptzStart(dir) {
@@ -317,6 +335,7 @@ viewer.addEventListener('keyup', (e) => {
   if (PTZ_KEYS[e.key] === ptzDir) ptzStop();
 });
 window.addEventListener('blur', ptzStop);
+window.addEventListener('pagehide', ptzStop);
 document.addEventListener('visibilitychange', () => { if (document.hidden) ptzStop(); });
 ptzPreset.addEventListener('change', () => {
   if (ptzPreset.value) ptzPost('preset', { token: ptzPreset.value });
@@ -364,14 +383,20 @@ function showPbMsg(text) {
   pb.msg.hidden = !text;
 }
 
-async function listRecordings(stream) {
-  const res = await fetch(`/recordings/${encodeURIComponent(stream)}/`, { cache: 'no-store' });
+async function listRecordings(stream, signal) {
+  const res = await fetch(`/recordings/${encodeURIComponent(stream)}/`, { cache: 'no-store', signal });
   if (res.status === 404) return [];
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const files = [];
   for (const f of await res.json()) {
     const m = f.type === 'file' && REC_NAME.exec(f.name);
-    if (m) files.push({ date: m[1], start: +m[2] * 3600 + +m[3] * 60 + +m[4], name: f.name });
+    if (!m || f.size <= 1024) continue;
+    const started = Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}+07:00`);
+    const elapsed = (Date.parse(f.mtime) - started) / 1000;
+    files.push({
+      date: m[1], start: +m[2] * 3600 + +m[3] * 60 + +m[4], name: f.name,
+      duration: elapsed > 0 ? Math.min(elapsed, SEGMENT_S) : SEGMENT_S,
+    });
   }
   return files;
 }
@@ -381,7 +406,7 @@ function buildDay(date) {
   const day = pb.files.filter((f) => f.date === date).sort((a, b) => a.start - b.start);
   pb.day = day.map((f, i) => {
     const next = day[i + 1]?.start ?? DAY_S;
-    const end = Math.min(next, f.start + SEGMENT_S, DAY_S);
+    const end = Math.min(next, f.start + f.duration, DAY_S);
     // newest file of today whose 5 minutes are not over yet is still being written
     const live = date === now.date && i === day.length - 1 && now.secs < f.start + SEGMENT_S + 30;
     return { start: f.start, end, name: f.name, live };
@@ -409,6 +434,12 @@ function playSegment(i, offset = 0) {
   pb.download.setAttribute('download', `${pb.cam.value}_${seg.name}`);
   pb.video.src = url;
   pb.video.onloadedmetadata = () => {
+    if (pb.day[pb.current]?.name !== seg.name) return;
+    if (Number.isFinite(pb.video.duration)) {
+      const active = pb.day[pb.current];
+      active.end = Math.min(active.start + pb.video.duration, DAY_S);
+      pb.segs.children[pb.current].style.width = `${(active.end - active.start) / DAY_S * 100}%`;
+    }
     if (offset > 0) pb.video.currentTime = Math.min(offset, Math.max(0, pb.video.duration - 1));
     pb.video.play().catch(() => {});
   };
@@ -441,38 +472,76 @@ function updateHead() {
   pb.time.textContent = `${pb.date.value} · ${hms(t)}`;
 }
 
-async function loadCamera(stream, preferDate) {
+let listing;
+let refreshTimer;
+
+function resetPlayback() {
+  pb.current = -1;
+  pb.video.onloadedmetadata = null;
+  pb.video.pause();
   pb.video.removeAttribute('src');
   pb.video.load();
-  pb.current = -1;
+  pb.download.removeAttribute('href');
+  pb.download.removeAttribute('download');
+  updateHead();
+}
+
+function clearCamera() {
+  clearTimeout(refreshTimer);
+  listing?.abort();
   pb.files = [];
+  pb.day = [];
   pb.date.replaceChildren();
   pb.segs.replaceChildren();
-  showPbMsg('Đang tải danh sách bản ghi…');
+  resetPlayback();
+}
+
+async function loadCamera(stream, preferDate, refresh = false) {
+  if (!refresh) clearCamera();
+  const request = new AbortController();
+  listing = request;
+  if (!refresh) showPbMsg('Đang tải danh sách bản ghi…');
   try {
-    pb.files = await listRecordings(stream);
+    const files = await listRecordings(stream, AbortSignal.any([request.signal, AbortSignal.timeout(15000)]));
+    if (request.signal.aborted || !pb.dialog.open || stream !== pb.cam.value) return;
+    const dates = [...new Set(files.map((f) => f.date))].sort().reverse();
+    const date = refresh ? pb.date.value : preferDate;
+    const current = pb.day[pb.current];
+    pb.files = files;
+    pb.date.replaceChildren(...dates.map((d) => new Option(d.split('-').reverse().join('/'), d)));
+    if (!dates.length) {
+      pb.day = [];
+      pb.segs.replaceChildren();
+      resetPlayback();
+      showPbMsg('Camera này chưa có bản ghi nào.');
+      return;
+    }
+    pb.date.value = dates.includes(date) ? date : dates[0];
+    if (refresh && current && pb.date.value === date) {
+      const selected = files.find(file => file.name === current.name);
+      if (selected && Number.isFinite(pb.video.duration)) selected.duration = pb.video.duration;
+      buildDay(date);
+      const index = pb.day.findIndex(seg => seg.name === current.name);
+      if (index >= 0) {
+        pb.current = index;
+        updateHead();
+        return;
+      }
+    }
+    selectDate();
   } catch (err) {
-    showPbMsg(`Không đọc được bản ghi: ${err.message}`);
-    updateHead();
-    return;
+    if (!request.signal.aborted && !refresh) showPbMsg(`Không đọc được bản ghi: ${err.message}`);
+  } finally {
+    if (!request.signal.aborted && pb.dialog.open) {
+      refreshTimer = setTimeout(() => loadCamera(stream, null, true), 60000);
+    }
   }
-  const dates = [...new Set(pb.files.map((f) => f.date))].sort().reverse();
-  if (!dates.length) {
-    showPbMsg('Camera này chưa có bản ghi nào.');
-    updateHead();
-    return;
-  }
-  pb.date.replaceChildren(...dates.map((d) => new Option(d.split('-').reverse().join('/'), d)));
-  pb.date.value = dates.includes(preferDate) ? preferDate : dates[0];
-  showPbMsg('');
-  selectDate();
 }
 
 function selectDate() {
   buildDay(pb.date.value);
-  pb.current = -1;
-  pb.video.removeAttribute('src');
-  pb.video.load();
+  resetPlayback();
+  showPbMsg('');
   // start at the most recent finished recording of that day
   const last = pb.day.findLastIndex((s) => !s.live);
   if (last >= 0) playSegment(last);
@@ -518,11 +587,7 @@ pb.timeline.addEventListener('keydown', (e) => {
   seekDay(seg.start + (pb.video.currentTime || 0) + step);
 });
 document.getElementById('pb-close').addEventListener('click', () => pb.dialog.close());
-pb.dialog.addEventListener('close', () => {
-  pb.video.pause();
-  pb.video.removeAttribute('src');
-  pb.video.load();
-});
+pb.dialog.addEventListener('close', clearCamera);
 document.getElementById('open-playback').addEventListener('click', () => openPlayback());
 document.getElementById('viewer-playback').addEventListener('click', () => {
   const cam = viewerCam;
@@ -540,17 +605,38 @@ const tick = () => { clock.textContent = fmt.format(new Date()); };
 tick();
 setInterval(tick, 1000);
 
+async function pollRecordings() {
+  let status;
+  try {
+    const res = await fetch('/recordings/status.json', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    if (res.status === 404 && !document.querySelector('.recording[data-state]')) return;
+    if (res.ok) status = await res.json();
+  } catch {
+    // A failed poll must clear any previous green indicators.
+  } finally {
+    setTimeout(pollRecordings, 60000);
+  }
+  const fresh = status && Date.now() / 1000 - status.checked < 180;
+  const labels = { ok: 'Đang ghi', pending: 'Chờ kết nối', stale: 'Mất ghi hình' };
+  for (const tile of grid.querySelectorAll('.tile')) {
+    const camera = status?.cameras?.[tile.dataset.stream];
+    const badge = tile.querySelector('.recording');
+    badge.dataset.state = fresh && camera ? camera.state : 'unknown';
+    badge.textContent = labels[badge.dataset.state] || 'Chưa rõ trạng thái ghi';
+    badge.title = camera?.last ? 'Ghi gần nhất ' + fmt.format(new Date(camera.last * 1000)) : '';
+  }
+}
+
 // ---------- boot ----------
 async function main() {
-  const [cams, streams] = await Promise.all([
-    fetch('cameras.json', { cache: 'no-store' }).then((r) => r.json()),
-    fetch('/api/streams', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
-  ]);
-
+  const cams = await fetch('cameras.json', { cache: 'no-store' }).then(r => r.json());
+  allCams = cams;
+  const streams = await fetch('/api/streams', { cache: 'no-store', signal: AbortSignal.timeout(8000) })
+    .then(r => r.json()).catch(() => ({}));
   grid.dataset.count = String(cams.length);
-  allCams = cams.filter((cam) => streams[cam.stream]);
   for (const cam of cams) renderTile(cam, Boolean(streams[cam.stream]));
   layoutGrid();
+  pollRecordings();
 }
 
 main().catch((err) => {
